@@ -15,6 +15,11 @@ describe('normalizarRutaEspacios', () => {
     ['/reservas/9', '/reservas/9'],
     ['/health', '/health'],
     ['/jobs/abc-123', '/jobs/abc-123'],
+    ['/estadisticas/espacios', '/estadisticas/espacios'],
+    ['/estadisticas/espacios/preferidos', '/estadisticas/espacios/preferidos'],
+    ['/kafka/topicos', '/kafka/topicos'],
+    ['/kafka/consumer-groups', '/kafka/consumer-groups'],
+    ['/desconocido/algo', '/espacios/desconocido/algo'],
     ['/5', '/espacios/5'],
     ['5', '/espacios/5'],
   ])('%p -> %p', (entrada, esperado) => {

@@ -35,6 +35,17 @@ export class EspaciosProxyController {
     private readonly asyncMutation: AsyncMutationService,
   ) {}
 
+  // Administración de Kafka: solo admin (ms-espacios-comunes también lo exige).
+  // Debe registrarse antes de '*path', que también matchea 'kafka/...'.
+  @Roles('admin', 'administrador')
+  @Get(['kafka', 'kafka/*path'])
+  async kafkaAdmin(
+    @Req() req: Request,
+    @UsuarioActual() user?: UsuarioAutenticado,
+  ) {
+    return this.forward(req, user);
+  }
+
   @Get(['', '*path'])
   async listar(
     @Req() req: Request,
