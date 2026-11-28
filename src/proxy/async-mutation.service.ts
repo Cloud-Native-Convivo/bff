@@ -56,7 +56,7 @@ export class AsyncMutationService {
   ) {}
 
   async despachar(
-    modulo: 'ESPACIOS' | 'GASTOS' | 'CONDOMINIOS',
+    modulo: 'ESPACIOS' | 'GASTOS',
     accion: string,
     req: Request,
     user?: UsuarioAutenticado,

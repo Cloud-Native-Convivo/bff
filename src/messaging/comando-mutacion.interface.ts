@@ -1,6 +1,6 @@
 export interface ComandoMutacion<T = unknown> {
   ticket_id: string;
-  modulo: 'ESPACIOS' | 'GASTOS' | 'CONDOMINIOS';
+  modulo: 'ESPACIOS' | 'GASTOS';
   accion: string;
   usuario_id: string;
   usuario_email?: string;
