@@ -13,7 +13,11 @@ function crearCanal() {
     assertQueue: jest.fn().mockResolvedValue(undefined),
     prefetch: jest.fn().mockResolvedValue(undefined),
     publish: jest.fn(),
-    sendToQueue: jest.fn(),
+    // Confirm channel: el callback es el ack del broker (nack = error).
+    sendToQueue: jest.fn((_q: string, _b: Buffer, _o: unknown, cb: (e: unknown) => void) => {
+      cb(null);
+      return true;
+    }),
     close: jest.fn().mockResolvedValue(undefined),
   };
 }
@@ -22,7 +26,7 @@ function crearConexion(canal: ReturnType<typeof crearCanal>) {
   const handlers: Record<string, (arg?: unknown) => void> = {};
   return {
     handlers,
-    createChannel: jest.fn().mockResolvedValue(canal),
+    createConfirmChannel: jest.fn().mockResolvedValue(canal),
     on: jest.fn((evento: string, fn: (arg?: unknown) => void) => {
       handlers[evento] = fn;
     }),
@@ -81,6 +85,7 @@ describe('MessagingService', () => {
       'gastos_comandos_queue',
       Buffer.from('hola'),
       expect.objectContaining({ priority: 5 }),
+      expect.any(Function),
     );
   });
 
@@ -109,6 +114,7 @@ describe('MessagingService', () => {
       'espacios_comandos_queue',
       Buffer.from(JSON.stringify(comando)),
       expect.objectContaining({ persistent: true, contentType: 'application/json' }),
+      expect.any(Function),
     );
   });
 
@@ -234,6 +240,45 @@ describe('MessagingService', () => {
       'gastos_comandos_queue',
       Buffer.from('[Unserializable Payload]'),
       expect.anything(),
+      expect.any(Function),
     );
+  });
+
+  it('sendToQueue publica por confirm channel y resuelve solo tras el ack del broker', async () => {
+    const { s, canal, conexion } = await conectado();
+    expect(conexion.createConfirmChannel).toHaveBeenCalled();
+    let ack!: (e: unknown) => void;
+    canal.sendToQueue.mockImplementationOnce((_q, _b, _o, cb) => {
+      ack = cb;
+      return true;
+    });
+    let resuelto = false;
+    const p = s.sendToQueue(COLAS.gastosComandos.nombre, 'x').then(() => {
+      resuelto = true;
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(resuelto).toBe(false);
+    ack(null);
+    await p;
+    expect(resuelto).toBe(true);
+  });
+
+  it('nack del broker: sendToQueue rechaza y encolarComando no resuelve', async () => {
+    const { s, canal } = await conectado();
+    canal.sendToQueue.mockImplementationOnce((_q, _b, _o, cb) => {
+      cb(new Error('nack'));
+      return true;
+    });
+    await expect(s.encolarComando(COLAS.gastosComandos.nombre, {} as ComandoMutacion)).rejects.toThrow('nack');
+  });
+
+  it('sin ack en 5000 ms sendToQueue rechaza por timeout', async () => {
+    const { s, canal } = await conectado();
+    canal.sendToQueue.mockImplementationOnce(() => true);
+    const p = s.sendToQueue(COLAS.gastosComandos.nombre, 'x');
+    const rechazo = expect(p).rejects.toThrow(/Sin confirmación/);
+    await new Promise((r) => setImmediate(r));
+    jest.advanceTimersByTime(5000);
+    await rechazo;
   });
 });
