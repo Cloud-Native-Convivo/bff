@@ -5,7 +5,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Request } from 'express';
 import { MessagingService } from '../messaging/messaging.service';
 import { CognitoEmailService } from '../auth/cognito-email.service';
@@ -21,6 +21,23 @@ const CAMPO_ID_GASTO: Record<string, 'id' | 'gasto_id' | null> = {
   ELIMINAR_GASTO: 'id',
   REGISTRAR_PAGO: 'gasto_id',
 };
+
+const IDEMPOTENCY_KEY_REGEX = /^[A-Za-z0-9_\-.:]{1,128}$/;
+// Namespace fijo del UUIDv5: mismo (sub, key) debe dar el mismo ticket en cualquier instancia y reinicio del BFF.
+const NAMESPACE_TICKET = '6f1c5d3e-8a42-4b7e-9c10-2d5a7e3b9f64';
+
+/** UUIDv5 (RFC 4122, SHA-1) con node:crypto: no hay dependencia `uuid` en el BFF. */
+function uuidV5(nombre: string, namespace: string): string {
+  const hash = createHash('sha1')
+    .update(Buffer.from(namespace.replaceAll('-', ''), 'hex'))
+    .update(nombre)
+    .digest()
+    .subarray(0, 16);
+  hash[6] = (hash[6] & 0x0f) | 0x50;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
+  const hex = hash.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 export interface Respuesta202 {
   ticket_id: string;
@@ -44,6 +61,7 @@ export class AsyncMutationService {
     req: Request,
     user?: UsuarioAutenticado,
   ): Promise<Respuesta202> {
+    const idempotencyKey = this.leerIdempotencyKey(req);
     if (!this.messaging.isReady()) {
       this.logger.warn(`Broker no disponible para mutacion ${modulo}:${accion}`);
       throw new ServiceUnavailableException({
@@ -60,7 +78,10 @@ export class AsyncMutationService {
         : undefined;
     const idsGasto = accion in CAMPO_ID_GASTO ? this.idsDeGasto(accion, req) : undefined;
 
-    const ticket_id = randomUUID();
+    // shortcut: a reused key with a different body returns the original ticket instead of 422, upgrade when the BFF has a store
+    const ticket_id = idempotencyKey
+      ? uuidV5(`${user?.sub ?? 'anonimo'}:${idempotencyKey}`, NAMESPACE_TICKET)
+      : randomUUID();
     const queue =
       modulo === 'ESPACIOS' ? COLAS.espaciosComandos.nombre : COLAS.gastosComandos.nombre;
     const usuario_email = await this.resolverEmailSiAplica(accion, req, user);
@@ -98,6 +119,20 @@ export class AsyncMutationService {
       status_url: `${prefix}/jobs/${ticket_id}`,
       creado_en: comando.timestamp,
     };
+  }
+
+  /** Header opcional `Idempotency-Key`: ausente => undefined; presente e inválido => 400. */
+  private leerIdempotencyKey(req: Request): string | undefined {
+    const valor = req.headers?.['idempotency-key'];
+    if (valor === undefined) {
+      return undefined;
+    }
+    if (typeof valor !== 'string' || !IDEMPOTENCY_KEY_REGEX.test(valor)) {
+      throw new BadRequestException(
+        'Idempotency-Key debe tener entre 1 y 128 caracteres: letras, numeros, _ - . :',
+      );
+    }
+    return valor;
   }
 
   /** id del espacio (último segmento de la ruta) y condominio_id (query): el consumidor los exige. */

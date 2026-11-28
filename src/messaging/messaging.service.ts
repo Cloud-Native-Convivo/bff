@@ -10,6 +10,9 @@ import type { MessageBroker } from './message-broker.interface';
 import type { ComandoMutacion } from './comando-mutacion.interface';
 import { buscarCola } from './colas';
 
+// Tiempo máximo de espera del ack del broker; vencido, sendToQueue falla y el BFF responde 503.
+const CONFIRM_TIMEOUT_MS = 5000;
+
 /**
  * Servicio de mensajería y nivelación de carga (Queue-based Load Leveling).
  *
@@ -24,7 +27,7 @@ export class MessagingService
 {
   private readonly logger = new Logger(MessagingService.name);
   private connection: amqp.ChannelModel | null = null;
-  private channel: amqp.Channel | null = null;
+  private channel: amqp.ConfirmChannel | null = null;
   private isConnecting = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
 
@@ -134,17 +137,37 @@ export class MessagingService
     try {
       const buffer = Buffer.from(this.safeStringify(payload));
       await this.channel!.assertQueue(cola.nombre, cola.opciones);
-      this.channel!.sendToQueue(queue, buffer, {
-        persistent: true,
-        contentType: 'application/json',
-        priority: options?.priority,
-      });
+      await this.publicarConConfirmacion(queue, buffer, options?.priority);
       this.logger.debug(`Mensaje nivelado enviado a cola ${queue}`);
     } catch (error) {
       this.logger.error(`Error enviando mensaje a cola ${queue}: ${String(error)}`);
       // Se propaga: quien despacha un comando no debe responder 202 si no se publicó.
       throw error;
     }
+  }
+
+  /** Resuelve solo tras el ack del broker; rechaza ante nack, canal cerrado o timeout. */
+  private publicarConConfirmacion(
+    queue: string,
+    buffer: Buffer,
+    priority?: number,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`Sin confirmación del broker en ${CONFIRM_TIMEOUT_MS} ms (cola ${queue})`)),
+        CONFIRM_TIMEOUT_MS,
+      );
+      this.channel!.sendToQueue(
+        queue,
+        buffer,
+        { persistent: true, contentType: 'application/json', priority },
+        (err) => {
+          clearTimeout(timer);
+          if (err) reject(err instanceof Error ? err : new Error(`Broker rechazó (nack) el mensaje a ${queue}`));
+          else resolve();
+        },
+      );
+    });
   }
 
   async encolarComando(
@@ -164,7 +187,7 @@ export class MessagingService
     try {
       this.logger.log(`Conectando a RabbitMQ en ${urls}...`);
       const conn = await amqp.connect(urls);
-      const ch = await conn.createChannel();
+      const ch = await conn.createConfirmChannel();
 
       // Declarar exchange común de eventos para regular la saga
       await ch.assertExchange(exchange, 'topic', { durable: true });

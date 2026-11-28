@@ -155,6 +155,56 @@ describe('AsyncMutationService', () => {
     const colas = (mockMessaging.encolarComando as jest.Mock).mock.calls.map((c) => c[0]);
     expect(colas).toEqual([COLAS.espaciosComandos.nombre, COLAS.gastosComandos.nombre]);
   });
+
+  describe('Idempotency-Key', () => {
+    const conKey = (key?: string) =>
+      ({ ...mockReq, headers: key === undefined ? {} : { 'idempotency-key': key } }) as unknown as Request;
+    const UUID_V5 = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+    it('misma sub y key dan el mismo ticket, con formato UUID v5, y se republica con ese ticket_id', async () => {
+      const a = await service.despachar('ESPACIOS', 'CREAR_RESERVA', conKey('k-1'), mockUser);
+      const b = await service.despachar('ESPACIOS', 'CREAR_RESERVA', conKey('k-1'), mockUser);
+      expect(a.ticket_id).toBe(b.ticket_id);
+      expect(a.ticket_id).toMatch(UUID_V5);
+      expect(mockMessaging.encolarComando).toHaveBeenLastCalledWith(
+        'espacios_comandos_queue',
+        expect.objectContaining({ ticket_id: a.ticket_id }),
+      );
+    });
+
+    it('ticket coincide con la referencia UUIDv5 (uuid.uuid5 de Python)', async () => {
+      const r = await service.despachar('ESPACIOS', 'CREAR_RESERVA', conKey('k-1'), mockUser);
+      expect(r.ticket_id).toBe('855ca780-a2ef-5038-aac8-23fc63430088');
+    });
+
+    it('distinta sub con la misma key da tickets distintos', async () => {
+      const a = await service.despachar('ESPACIOS', 'CREAR_RESERVA', conKey('k-1'), mockUser);
+      const b = await service.despachar('ESPACIOS', 'CREAR_RESERVA', conKey('k-1'), { ...mockUser, sub: 'otro' });
+      expect(a.ticket_id).not.toBe(b.ticket_id);
+    });
+
+    it('sin key cada despacho genera un ticket aleatorio distinto', async () => {
+      const a = await service.despachar('ESPACIOS', 'CREAR_RESERVA', conKey(), mockUser);
+      const b = await service.despachar('ESPACIOS', 'CREAR_RESERVA', conKey(), mockUser);
+      expect(a.ticket_id).not.toBe(b.ticket_id);
+    });
+
+    it.each([['a'.repeat(129)], ['con espacio'], ['ñandu'], ['a/b'], ['']])(
+      'key invalida %j responde 400 y no encola',
+      async (key) => {
+        await expect(service.despachar('ESPACIOS', 'CREAR_RESERVA', conKey(key), mockUser)).rejects.toThrow(
+          BadRequestException,
+        );
+        expect(mockMessaging.encolarComando).not.toHaveBeenCalled();
+      },
+    );
+
+    it('key de 128 caracteres validos es aceptada', async () => {
+      await expect(
+        service.despachar('ESPACIOS', 'CREAR_RESERVA', conKey('A_b-c.d:' + '1'.repeat(120)), mockUser),
+      ).resolves.toBeDefined();
+    });
+  });
 });
 
 describe('AsyncMutationService — email en CREAR_RESERVA', () => {
