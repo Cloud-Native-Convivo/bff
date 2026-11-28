@@ -1,3 +1,4 @@
+import { MethodNotAllowedException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { HealthController } from '../health/health.controller';
@@ -77,10 +78,23 @@ describe('EspaciosProxyController', () => {
     expect(proxy.forwardEspacios.mock.calls[1][1]).toBe('/otra/ruta');
   });
 
+  it('eliminarReserva despacha CANCELAR_RESERVA, la accion que entiende el consumidor', async () => {
+    const r = req('DELETE', '/api/v1/espacios-comunes/reservas/5');
+    await controller.eliminarReserva(r, resFalso() as unknown as Response, usuario);
+    expect(asyncMut.despachar).toHaveBeenLastCalledWith('ESPACIOS', 'CANCELAR_RESERVA', r, usuario);
+  });
+
+  it.each(['actualizarReserva', 'modificarReserva'] as const)(
+    '%s responde 405 sin encolar: las reservas no se modifican',
+    (handler) => {
+      asyncMut.despachar.mockClear();
+      expect(() => controller[handler]()).toThrow(MethodNotAllowedException);
+      expect(asyncMut.despachar).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     'crearReserva',
-    'actualizarReserva',
-    'modificarReserva',
     'eliminarReserva',
     'crearEspacio',
     'actualizarEspacio',
@@ -121,12 +135,12 @@ describe('GastosProxyController', () => {
     );
   });
 
-  it('despacha mutaciones no-GET hacia asyncMutation con 202 Accepted', async () => {
+  it('despacha el alta como REGISTRAR_GASTO hacia asyncMutation con 202 Accepted', async () => {
     const res = resFalso();
     const r = req('POST', '/api/gastos/api/v1/gastos-comunes', { monto: 50000 });
-    const resultado = await controller.forward(r, res as unknown as Response, usuario);
+    const resultado = await controller.registrarGasto(r, res as unknown as Response, usuario);
     expect(resultado).toMatchObject({ ticket_id: 'ticket-123', estado: 'EN_COLA' });
-    expect(asyncMut.despachar).toHaveBeenCalledWith('GASTOS', 'POST_GASTO', r, usuario);
+    expect(asyncMut.despachar).toHaveBeenCalledWith('GASTOS', 'REGISTRAR_GASTO', r, usuario);
     expect(res.status).toHaveBeenCalledWith(202);
   });
 });

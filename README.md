@@ -40,7 +40,7 @@ microservicios.
 
 ## Requisitos
 
-- Node.js >= 20
+- Node.js >= 26
 - npm
 
 ## Instalación
@@ -109,6 +109,60 @@ Requiere un Access Token válido de Entra ID y un microservicio corriendo en
 curl -X GET http://localhost:3000/api/gastos/<ruta> \
   -H "Authorization: Bearer <ACCESS_TOKEN>"
 ```
+
+## Mutaciones asíncronas
+
+Las mutaciones de Espacios Comunes y Gastos Comunes no se ejecutan en la
+petición: el BFF publica un comando en RabbitMQ y responde `202`
+(`src/proxy/async-mutation.service.ts`).
+
+```json
+{
+  "ticket_id": "<uuid>",
+  "estado": "EN_COLA",
+  "status_url": "/api/v1/gastos/jobs/<ticket_id>",
+  "creado_en": "2026-09-04T00:00:00.000Z"
+}
+```
+
+- `status_url` apunta a `/api/v1/espacios-comunes/jobs/:ticketId` o
+  `/api/v1/gastos/jobs/:ticketId` (`src/proxy/jobs-proxy.controller.ts`). El
+  cliente sondea ese `GET` hasta que el job termine.
+- Solo el dueño del job (el `sub` del JWT con el que se creó) puede leerlo: un
+  ticket ajeno responde `404`, igual que uno inexistente.
+- El `202` se responde solo después de que el broker confirma la publicación
+  (confirm channel). Si no hay confirmación en 5000 ms (`CONFIRM_TIMEOUT_MS`)
+  o el broker responde nack, el BFF devuelve `503` sin ticket.
+
+### Idempotency-Key
+
+Cabecera opcional en las mutaciones asíncronas.
+
+- Formato: `^[A-Za-z0-9_\-.:]{1,128}$` (1 a 128 caracteres: letras, números,
+  `_`, `-`, `.`, `:`). Si el formato no cumple, responde `400`.
+- Con key, el `ticket_id` es un UUIDv5 de `<sub>:<key>` (namespace fijo en
+  `NAMESPACE_TICKET`). Un reintento con la misma key devuelve el mismo ticket y
+  el consumer descarta el comando duplicado.
+- Sin key, el `ticket_id` es un UUID aleatorio.
+- Limitación conocida: la misma key con otro body devuelve el ticket original,
+  no un `422`. El BFF no guarda estado para comparar bodies.
+- Recomendación a clientes: una key por acción del usuario, reutilizada solo en
+  los reintentos de esa acción (por ejemplo, tras un error de red). Una acción
+  nueva lleva una key nueva.
+
+### Colas de comandos
+
+Definidas en `src/messaging/colas.ts`; ambas son `durable` y tienen dead-letter:
+
+| Cola | `x-dead-letter-exchange` | `x-dead-letter-routing-key` |
+| --- | --- | --- |
+| `espacios_comandos_queue` | `espacios_dlx` | `espacios_comandos_dlq` |
+| `gastos_comandos_queue` | `gastos.dlx` | `gastos_comandos_dlq` |
+
+Los argumentos de una cola son inmutables: RabbitMQ responde `406
+PRECONDITION_FAILED` si se redeclara con otros. El BFF y el consumer de cada
+microservicio deben declararla idéntica; si cambia en uno, hay que cambiarla en
+el otro.
 
 ## Errores
 

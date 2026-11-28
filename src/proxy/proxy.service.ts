@@ -17,7 +17,7 @@ const PREFIJO_ESPACIOS_BFF = '/api/v1/espacios-comunes';
 
 /**
  * Traduce la ruta pública del BFF a la ruta del microservicio de Espacios
- * Comunes. La ruta RESTful /:id/reservas (api_gateway.tf / ERS.md) se
+ * Comunes. La ruta RESTful /:id/reservas (api_gateway.tf) se
  * reescribe a /reservas/ inyectando espacio_id en el body.
  */
 export function resolverRutaEspacios(path: string, body?: unknown): string {
@@ -37,7 +37,10 @@ export function resolverRutaEspacios(path: string, body?: unknown): string {
 export function normalizarRutaEspacios(ruta: string): string {
   if (ruta === '' || ruta === '/' || ruta === '/espacios') return '/espacios/';
   if (ruta === '/reservas') return '/reservas/';
-  const recursoConocido = ['/espacios', '/reservas', '/health'].some((p) => ruta.startsWith(p));
+  // /jobs/:ticket es el sondeo de las mutaciones 202: sin estar aquí se reescribía
+  // a /espacios/jobs/:ticket y el microservicio respondía 404 hasta agotar el sondeo.
+  // Igual /estadisticas y /kafka: son routers propios de ms-espacios-comunes, no sub-rutas de /espacios.
+  const recursoConocido = ['/espacios', '/reservas', '/health', '/jobs', '/estadisticas', '/kafka'].some((p) => ruta.startsWith(p));
   if (recursoConocido) return ruta;
   return ruta.startsWith('/') ? `/espacios${ruta}` : `/espacios/${ruta}`;
 }
@@ -205,6 +208,8 @@ export class ProxyService {
     body?: unknown,
     headers?: HeadersEntrantes,
     user?: UsuarioAutenticado,
+    /** Headers de identidad que arma el propio bff (nunca copiados del cliente). */
+    extraHeaders?: Record<string, string>,
   ): Promise<unknown> {
     const fallbackUrl = this.config.get<string>('condominiosUrl') ?? 'http://localhost:8084';
     const baseUrl = await this.eureka.resolveServiceUrl('MS-CONDOMINIOS', fallbackUrl);
@@ -219,7 +224,7 @@ export class ProxyService {
         url,
         data: body,
         timeout,
-        headers: this.buildForwardHeaders(headers, user),
+        headers: { ...this.buildForwardHeaders(headers, user), ...extraHeaders },
       })) as { data: unknown };
 
       return data;
