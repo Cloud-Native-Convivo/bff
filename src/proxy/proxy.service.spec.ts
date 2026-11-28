@@ -193,4 +193,18 @@ describe('ProxyService: gastos, panel y headers', () => {
     expect(llamada.headers.authorization).toBe('Bearer tok');
     expect(llamada.headers['x-usuario-sub']).toBe('u-1');
   });
+
+  it.each(['GET', 'POST'])('forwardCondominios %s a la raiz va a /condominios/ sin redireccion', async (metodo) => {
+    (eureka.resolveServiceUrl as jest.Mock).mockResolvedValueOnce('http://ms-condominios:8084');
+    await proxy.forwardCondominios(metodo, '', '', undefined, {}, usuario);
+    expect(request.mock.calls[0][0].url).toBe('http://ms-condominios:8084/condominios/');
+  });
+
+  it('forwardCondominios conserva la query en la raiz y no altera sub-rutas', async () => {
+    (eureka.resolveServiceUrl as jest.Mock).mockResolvedValue('http://ms-condominios:8084');
+    await proxy.forwardCondominios('GET', '', 'activo=true', undefined, {}, usuario);
+    await proxy.forwardCondominios('GET', '/5', 'x=1', undefined, {}, usuario);
+    expect(request.mock.calls[0][0].url).toBe('http://ms-condominios:8084/condominios/?activo=true');
+    expect(request.mock.calls[1][0].url).toBe('http://ms-condominios:8084/condominios/5?x=1');
+  });
 });

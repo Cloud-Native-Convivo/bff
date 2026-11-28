@@ -215,8 +215,9 @@ export class ProxyService {
     const baseUrl = await this.eureka.resolveServiceUrl('MS-CONDOMINIOS', fallbackUrl);
     const timeout = this.config.get<number>('proxyTimeoutMs') ?? 2000;
     const suffix = query ? `?${query}` : '';
-    // ms-condominios usa /condominios como prefijo
-    const url = `${baseUrl}/condominios${path}${suffix}`;
+    // ms-condominios usa /condominios como prefijo; la coleccion se declara con "/" final,
+    // sin el cual FastAPI responde 307 y axios repite la peticion.
+    const url = `${baseUrl}/condominios${path || '/'}${suffix}`;
 
     try {
       const { data } = (await this.condominiosBreaker.fire({
