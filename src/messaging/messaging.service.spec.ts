@@ -80,7 +80,13 @@ describe('MessagingService', () => {
     );
 
     await s.sendToQueue(COLAS.gastosComandos.nombre, 'hola', { priority: 5 });
-    expect(canal.assertQueue).toHaveBeenCalledWith('gastos_comandos_queue', { durable: true });
+    expect(canal.assertQueue).toHaveBeenCalledWith('gastos_comandos_queue', {
+      durable: true,
+      arguments: {
+        'x-dead-letter-exchange': 'gastos.dlx',
+        'x-dead-letter-routing-key': 'gastos_comandos_dlq',
+      },
+    });
     expect(canal.sendToQueue).toHaveBeenCalledWith(
       'gastos_comandos_queue',
       Buffer.from('hola'),
@@ -159,11 +165,17 @@ describe('MessagingService', () => {
     });
   });
 
-  it('contrato con ms-gastos-comunes: gastos_comandos_queue se declara sin argumentos', () => {
-    // Espejo de RabbitMqConfig.java (QueueBuilder.durable("gastos_comandos_queue").build()).
+  it('contrato con ms-gastos-comunes: gastos_comandos_queue usa el mismo dead-letter que el consumidor', () => {
+    // Espejo de RabbitMqConfig.java (gastosComandosQueue, props.dlx() por defecto y DLQ_COMANDOS).
     expect(COLAS.gastosComandos).toEqual({
       nombre: 'gastos_comandos_queue',
-      opciones: { durable: true },
+      opciones: {
+        durable: true,
+        arguments: {
+          'x-dead-letter-exchange': 'gastos.dlx',
+          'x-dead-letter-routing-key': 'gastos_comandos_dlq',
+        },
+      },
     });
   });
 

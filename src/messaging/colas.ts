@@ -28,7 +28,13 @@ export const COLAS = {
   },
   gastosComandos: {
     nombre: 'gastos_comandos_queue',
-    opciones: { durable: true },
+    opciones: {
+      durable: true,
+      arguments: {
+        'x-dead-letter-exchange': 'gastos.dlx',
+        'x-dead-letter-routing-key': 'gastos_comandos_dlq',
+      },
+    },
   },
 } as const satisfies Record<string, DefinicionCola>;
 
