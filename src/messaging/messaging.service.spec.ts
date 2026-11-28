@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import * as amqp from 'amqplib';
 import { MessagingService } from './messaging.service';
@@ -292,5 +293,27 @@ describe('MessagingService', () => {
     await new Promise((r) => setImmediate(r));
     jest.advanceTimersByTime(5000);
     await rechazo;
+  });
+
+  it('no registra usuario ni contraseña de la URL de RabbitMQ', async () => {
+    const logs: string[] = [];
+    const captura = (m: unknown) => void logs.push(String(m));
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(captura);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(captura);
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(captura);
+    connect.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    const s = servicio({
+      rabbitmqEnabled: true,
+      rabbitmqUrls: 'amqp://bff:s3cr3t-P%40ss@rabbit:5672/vh',
+      rabbitmqExchange: 'ex',
+    });
+    await s.onModuleInit();
+    await new Promise((r) => setImmediate(r));
+    await s.onModuleDestroy();
+
+    expect(connect).toHaveBeenCalledWith('amqp://bff:s3cr3t-P%40ss@rabbit:5672/vh');
+    expect(logs.some((l) => l.includes('Conectando a RabbitMQ en amqp://rabbit:5672/vh'))).toBe(true);
+    expect(logs.join('\n')).not.toMatch(/s3cr3t|P%40ss|bff:/);
+    jest.restoreAllMocks();
   });
 });

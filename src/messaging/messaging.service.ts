@@ -9,6 +9,7 @@ import * as amqp from 'amqplib';
 import type { MessageBroker } from './message-broker.interface';
 import type { ComandoMutacion } from './comando-mutacion.interface';
 import { buscarCola } from './colas';
+import { sinCredenciales } from '../common/sin-credenciales';
 
 // Tiempo máximo de espera del ack del broker; vencido, sendToQueue falla y el BFF responde 503.
 const CONFIRM_TIMEOUT_MS = 5000;
@@ -185,7 +186,7 @@ export class MessagingService
     const exchange = this.config.get<string>('rabbitmqExchange') ?? 'espacios_events';
 
     try {
-      this.logger.log(`Conectando a RabbitMQ en ${urls}...`);
+      this.logger.log(`Conectando a RabbitMQ en ${sinCredenciales(urls)}...`);
       const conn = await amqp.connect(urls);
       const ch = await conn.createConfirmChannel();
 
