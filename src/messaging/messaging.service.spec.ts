@@ -13,7 +13,11 @@ function crearCanal() {
     assertExchange: jest.fn().mockResolvedValue(undefined),
     assertQueue: jest.fn().mockResolvedValue(undefined),
     prefetch: jest.fn().mockResolvedValue(undefined),
-    publish: jest.fn(),
+    // Publicar a exchange (fanout) también confirma por callback; el publish topic no pasa callback.
+    publish: jest.fn((_e: string, _r: string, _b: Buffer, _o: unknown, cb?: (e: unknown) => void) => {
+      cb?.(null);
+      return true;
+    }),
     // Confirm channel: el callback es el ack del broker (nack = error).
     sendToQueue: jest.fn((_q: string, _b: Buffer, _o: unknown, cb: (e: unknown) => void) => {
       cb(null);
@@ -224,23 +228,42 @@ describe('MessagingService', () => {
       '',
       Buffer.from('{"evento":"notificacion"}'),
       expect.objectContaining({ persistent: true, contentType: 'application/json' }),
+      expect.any(Function),
     );
   });
 
-  it('publishFanout no falla cuando RabbitMQ esta deshabilitado o no listo', async () => {
+  it('publishFanout rechaza si RabbitMQ esta deshabilitado o no listo (sin 202 falso)', async () => {
     const s = servicio({ rabbitmqEnabled: false });
     await s.onModuleInit();
-    await expect(s.publishFanout('ex_fan', { a: 1 })).resolves.toBeUndefined();
+    await expect(s.publishFanout('ex_fan', { a: 1 })).rejects.toThrow(/no conectado/i);
   });
 
-  it('publish y publishFanout toleran payloads circulares sin lanzar excepcion no controlada', async () => {
+  it('publishFanout rechaza ante nack del broker', async () => {
+    const { s, canal } = await conectado();
+    canal.publish.mockImplementationOnce((_e, _r, _b, _o, cb) => {
+      cb?.(new Error('message nacked'));
+      return false;
+    });
+    await expect(s.publishFanout('ex_fan', { a: 1 })).rejects.toThrow('message nacked');
+  });
+
+  it('publishFanout rechaza si el broker no confirma en 5s', async () => {
+    const { s, canal } = await conectado();
+    canal.publish.mockImplementationOnce(() => true);
+    const resultado = expect(s.publishFanout('ex_fan', { a: 1 })).rejects.toThrow(/Sin confirmación del broker/);
+    await new Promise((r) => setImmediate(r));
+    jest.advanceTimersByTime(5000);
+    await resultado;
+  });
+
+  it('publish tolera payloads circulares y publishFanout los rechaza si el broker no esta listo', async () => {
     const s = servicio({ rabbitmqEnabled: false });
     await s.onModuleInit();
     const circular: Record<string, unknown> = {};
     circular.self = circular;
 
     await expect(s.publish('ex', 'rk', circular)).resolves.toBeUndefined();
-    await expect(s.publishFanout('ex_fan', circular)).resolves.toBeUndefined();
+    await expect(s.publishFanout('ex_fan', circular)).rejects.toThrow(/no conectado/i);
   });
 
   it('sendToQueue con payload circular no revienta y envía un marcador', async () => {

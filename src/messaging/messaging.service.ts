@@ -93,28 +93,32 @@ export class MessagingService
     }
   }
 
+  /** Lanza si el broker no está listo, rechaza (nack) o no confirma a tiempo: quien publica no debe responder 202 sin confirmación. */
   async publishFanout(
     exchange: string,
     payload: unknown,
   ): Promise<void> {
     if (!this.isReady()) {
-      this.logger.warn(
-        `publishFanout buffering/fallback (RabbitMQ no conectado aún): ${exchange}`,
-        this.safeStringify(payload),
-      );
-      return;
+      this.logger.warn(`publishFanout sin broker (RabbitMQ no conectado aún): ${exchange}`);
+      throw new Error(`RabbitMQ no conectado: no se puede publicar en el exchange ${exchange}`);
     }
 
     try {
       const buffer = Buffer.from(this.safeStringify(payload));
       await this.channel!.assertExchange(exchange, 'fanout', { durable: true });
-      this.channel!.publish(exchange, '', buffer, {
-        persistent: true,
-        contentType: 'application/json',
-      });
+      await this.publicarConConfirmacion(`exchange ${exchange}`, (cb) =>
+        this.channel!.publish(
+          exchange,
+          '',
+          buffer,
+          { persistent: true, contentType: 'application/json' },
+          cb,
+        ),
+      );
       this.logger.debug(`Mensaje publicado en exchange fanout ${exchange}`);
     } catch (error) {
       this.logger.error(`Error publicando en exchange fanout ${exchange}: ${String(error)}`);
+      throw error;
     }
   }
 
@@ -138,7 +142,14 @@ export class MessagingService
     try {
       const buffer = Buffer.from(this.safeStringify(payload));
       await this.channel!.assertQueue(cola.nombre, cola.opciones);
-      await this.publicarConConfirmacion(queue, buffer, options?.priority);
+      await this.publicarConConfirmacion(`cola ${queue}`, (cb) =>
+        this.channel!.sendToQueue(
+          queue,
+          buffer,
+          { persistent: true, contentType: 'application/json', priority: options?.priority },
+          cb,
+        ),
+      );
       this.logger.debug(`Mensaje nivelado enviado a cola ${queue}`);
     } catch (error) {
       this.logger.error(`Error enviando mensaje a cola ${queue}: ${String(error)}`);
@@ -147,27 +158,21 @@ export class MessagingService
     }
   }
 
-  /** Resuelve solo tras el ack del broker; rechaza ante nack, canal cerrado o timeout. */
+  /** Resuelve solo tras el ack del broker; rechaza ante nack, canal cerrado o timeout. `enviar` publica pasando el callback de confirmación. */
   private publicarConConfirmacion(
-    queue: string,
-    buffer: Buffer,
-    priority?: number,
+    destino: string,
+    enviar: (cb: (err: unknown) => void) => unknown,
   ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
-        () => reject(new Error(`Sin confirmación del broker en ${CONFIRM_TIMEOUT_MS} ms (cola ${queue})`)),
+        () => reject(new Error(`Sin confirmación del broker en ${CONFIRM_TIMEOUT_MS} ms (${destino})`)),
         CONFIRM_TIMEOUT_MS,
       );
-      this.channel!.sendToQueue(
-        queue,
-        buffer,
-        { persistent: true, contentType: 'application/json', priority },
-        (err) => {
-          clearTimeout(timer);
-          if (err) reject(err instanceof Error ? err : new Error(`Broker rechazó (nack) el mensaje a ${queue}`));
-          else resolve();
-        },
-      );
+      enviar((err) => {
+        clearTimeout(timer);
+        if (err) reject(err instanceof Error ? err : new Error(`Broker rechazó (nack) el mensaje a ${destino}`));
+        else resolve();
+      });
     });
   }
 
