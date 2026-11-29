@@ -4,10 +4,12 @@ import {
   Controller,
   Get,
   HttpStatus,
+  Logger,
   Param,
   Post,
   Req,
   Res,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -19,6 +21,8 @@ import type { UsuarioAutenticado } from '../common/interfaces/usuario-autenticad
 
 @Controller('v1/gastos')
 export class GastosPdfProxyController {
+  private readonly logger = new Logger(GastosPdfProxyController.name);
+
   constructor(
     private readonly messagingService: MessagingService,
     private readonly proxy: ProxyService,
@@ -47,14 +51,24 @@ export class GastosPdfProxyController {
     const mes = body?.mes?.trim() || undefined;
 
     // Los campos sin dato quedan fuera del mensaje (JSON omite `undefined`) en vez de llevar un valor inventado.
-    await this.messagingService.publishFanout('gastos.pdf.fanout', {
-      ticket_id: ticketId,
-      unidad_id: unidadId,
-      email,
-      mes,
-      usuario_id: user?.sub,
-      creado_en: new Date().toISOString(),
-    });
+    // El ticket solo se devuelve tras el ack del broker: sin él, el cliente haría polling de un job que nunca existe.
+    try {
+      await this.messagingService.publishFanout('gastos.pdf.fanout', {
+        ticket_id: ticketId,
+        unidad_id: unidadId,
+        email,
+        mes,
+        usuario_id: user?.sub,
+        creado_en: new Date().toISOString(),
+      });
+    } catch (error) {
+      this.logger.error(`No se pudo publicar el PDF [${ticketId}]: ${String(error)}`);
+      throw new ServiceUnavailableException({
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+        message: 'No se pudo encolar la solicitud. Intenta nuevamente en unos segundos.',
+        retryAfter: 5,
+      });
+    }
 
     res.status(HttpStatus.ACCEPTED);
     res.setHeader('Location', `/api/v1/gastos/jobs/${ticketId}`);
