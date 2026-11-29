@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException, HttpStatus } from '@nestjs/common';
+import { BadRequestException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import { GastosPdfProxyController } from './gastos-pdf-proxy.controller';
 import { MessagingService } from '../messaging/messaging.service';
 import { ProxyService } from './proxy.service';
@@ -108,6 +108,21 @@ describe('GastosPdfProxyController', () => {
       controller.solicitarPdf({ unidadId: '   ' }, { headers: {} } as Request, mockRes, user),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(messagingService.publishFanout).not.toHaveBeenCalled();
+  });
+
+  it('si el broker falla responde 503 con retryAfter y no devuelve ticket ni fija 202', async () => {
+    messagingService.publishFanout.mockRejectedValueOnce(new Error('RabbitMQ no conectado'));
+    const mockRes = { status: jest.fn().mockReturnThis(), setHeader: jest.fn().mockReturnThis() } as unknown as Response;
+    const user = { sub: 'u-1', correo: 'a@b.cl', roles: ['residente' as const], claims: {} };
+
+    const intento = controller.solicitarPdf({ unidadId: '301-A' }, { headers: {} } as Request, mockRes, user);
+
+    await expect(intento).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(intento).rejects.toMatchObject({
+      response: { statusCode: HttpStatus.SERVICE_UNAVAILABLE, retryAfter: 5 },
+    });
+    expect(mockRes.status).not.toHaveBeenCalled();
+    expect(mockRes.setHeader).not.toHaveBeenCalled();
   });
 
   it('sin mes en el body no inyecta un mes fijo: el campo queda fuera del mensaje', async () => {
