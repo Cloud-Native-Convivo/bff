@@ -31,7 +31,7 @@
     "node": ">=26"
   },
   "dependencies": {
-    "@aws-sdk/client-cognito-identity-provider": "^3.1175.0",
+    "@aws-sdk/client-cognito-identity-provider": "^3.1180.0",
     "@nestjs/axios": "^12.0.2",
     "@nestjs/common": "^12.6.3",
     "@nestjs/config": "^12.1.1",
